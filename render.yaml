@@ -1,0 +1,40 @@
+# EduVerse AI Backend - Render Blueprint (free tier)
+# HOW TO DEPLOY: Render Dashboard -> New -> Blueprint -> select your repo.
+# Render reads THIS file (repo root) and creates everything with these exact
+# settings. No manual config needed.
+#
+# NOTES
+# - `region: oregon` is required: Render's free tier only exists in Oregon (US).
+# - Python is pinned to 3.11 via PYTHON_VERSION: the pinned packages (numpy,
+#   scikit-learn, pydantic-core) ship cp311 wheels. Python 3.14 has no wheels
+#   and forces slow/failing source builds (maturin/cargo).
+# - requirements-render.txt excludes PyTorch (~2.5GB) to fit the 512MB free RAM;
+#   the vector store falls back to TF-IDF embeddings automatically.
+# - Free tier disk is ephemeral: SQLite resets on redeploy. For persistence,
+#   set DATABASE_URL to a free Postgres (Neon/Supabase) - the app auto-detects it.
+
+services:
+  - type: web
+    name: eduverse-backend
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: ADZUNA_APP_ID
+        sync: false
+      - key: ADZUNA_APP_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false

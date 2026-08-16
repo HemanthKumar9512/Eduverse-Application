@@ -97,25 +97,22 @@ npm run dev
 
 The app is designed to be hosted **for free** on Vercel (frontend) + Render (backend).
 
-### Deploy the Backend on Render (free)
+### Deploy the Backend on Render (free) — easiest path
 
 1. Push this repo to GitHub (already done).
-2. Go to [render.com](https://render.com) → **New → Web Service** → connect your GitHub repo.
-3. Set:
-   - **Root Directory**: `backend`
-   - **Runtime**: Python 3
-   - **Build Command**: `pip install -r requirements-render.txt`
-   - **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-   - **Instance Type**: Free
-4. Add these **Environment Variables** (Settings → Environment):
-   | Variable | Value |
-   |---|---|
-   | `GEMINI_API_KEY` | your Gemini key (required) |
-   | `HF_TOKEN` | optional |
-   | `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional for live jobs |
-   | `JWT_SECRET` | random 64-hex string |
-   | `DATABASE_URL` | optional — see below |
-5. Deploy. Your API URL will be `https://<service-name>.onrender.com/api`.
+2. Go to [render.com](https://render.com) → **New → Blueprint** → connect your GitHub repo.
+3. Render automatically reads the root **`render.yaml`** and provisions the service with the correct build command, start command, Python **3.11** pin, and health check. Just add your secret env vars (Settings → Environment) and hit **Apply**.
+4. Your API URL will be `https://<service-name>.onrender.com/api`.
+
+> **Why Python 3.11 is required:** Render's default is now Python 3.14, which has **no prebuilt wheels** for this project's pinned versions of `pydantic-core`, `numpy`, and `scikit-learn`. Render then tries to compile them from source (Rust/cargo) and the build fails exactly like the log in the issue report. The blueprint pins `PYTHON_VERSION=3.11.9`, and `backend/runtime.txt` enforces the same for manual deploys.
+
+> **If you prefer a manual Web Service** (not the blueprint): set
+> - **Root Directory**: `backend`
+> - **Runtime**: Python 3
+> - **Build Command**: `pip install -r requirements-render.txt`
+> - **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+> - **Environment**: add `PYTHON_VERSION` = `3.11.9` (or rely on `backend/runtime.txt`)
+> - **Instance Type**: Free (region must be **Oregon** — the only region with free instances)
 
 > **Important — persistence on the free tier:** Render's free plan uses an **ephemeral disk**, so the SQLite database (`eduverse.db`) resets on every redeploy. For persistent user data, create a **free Postgres** database (e.g. [Neon](https://neon.tech) or [Supabase](https://supabase.com)) and set `DATABASE_URL=postgresql://user:password@host:5432/dbname`. The backend automatically detects Postgres URLs. `requirements-render.txt` already includes `psycopg2-binary`.
 
