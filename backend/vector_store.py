@@ -12,23 +12,31 @@ except ImportError:
     HAS_SBERT = False
 
 try:
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
+    from sklearn.feature_extraction.text import HashingVectorizer
     HAS_SKLEARN = True
 except ImportError:
     HAS_SKLEARN = False
 
 
 class EmbeddingModel:
-    """Dense semantic encoder with automatic TF-IDF fallback."""
+    """Dense semantic encoder with automatic fixed-dimension TF-IDF fallback.
+
+    TF-IDF mode uses a stateless hashing vectorizer with a fixed feature
+    dimension so stored and query vectors can never fall out of alignment
+    (a growing-vocabulary TfidfVectorizer produced mismatched lengths).
+    """
     _instance = None
+    TFIDF_DIM = 512
 
     def __init__(self):
         self.model = None
         self.model_name = None
-        self._tfidf = TfidfVectorizer(stop_words="english", max_features=4096)
-        self._tfidf_fitted = False
-        self._corpus = []
+        self._idf = np.ones(self.TFIDF_DIM)
+        self._hash = HashingVectorizer(
+            n_features=self.TFIDF_DIM,
+            alternate_sign=False,
+            norm=None,
+        ) if HAS_SKLEARN else None
 
         if HAS_SBERT:
             try:
@@ -39,7 +47,7 @@ class EmbeddingModel:
                 logger.warning(f"Failed to load sentence-transformers: {str(e)[:150]}")
                 self.model = None
         if self.model is None:
-            logger.warning("Running in TF-IDF vector mode (no dense embeddings available).")
+            logger.warning("Running in TF-IDF vector mode (fixed %d-dim hashing space)." % self.TFIDF_DIM)
 
     @staticmethod
     def get():
@@ -47,9 +55,20 @@ class EmbeddingModel:
             EmbeddingModel._instance = EmbeddingModel()
         return EmbeddingModel._instance
 
+    def update_idf(self, texts: List[str]):
+        """Refresh smoothed IDF weights over the current corpus (fixed-dim, stateless hashing)."""
+        if self._hash is None or not texts:
+            return
+        try:
+            freq = np.asarray(self._hash.transform(texts).sign().sum(axis=0)).ravel()
+            n = len(texts)
+            self._idf = 1.0 + np.log((1.0 + n) / (1.0 + freq))
+        except Exception as e:
+            logger.warning(f"IDF update error: {str(e)[:120]}")
+
     def encode(self, texts: List[str]) -> np.ndarray:
         if not texts:
-            return np.zeros((0, 384))
+            return np.zeros((0, self.TFIDF_DIM))
         if self.model is not None:
             try:
                 return self.model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
@@ -61,18 +80,15 @@ class EmbeddingModel:
         return self.encode([text])[0].tolist()
 
     def _tfidf_encode(self, texts: List[str]) -> np.ndarray:
-        if not HAS_SKLEARN:
-            return np.zeros((len(texts), 384))
+        if self._hash is None:
+            return np.zeros((len(texts), self.TFIDF_DIM))
         try:
-            self._corpus.extend(texts)
-            matrix = self._tfidf.fit_transform(self._corpus)
-            self._tfidf_fitted = True
-            vectors = matrix[-len(texts):].toarray()
+            vectors = self._hash.transform(texts).toarray() * self._idf
             norms = np.linalg.norm(vectors, axis=1, keepdims=True)
             return np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
         except Exception as e:
             logger.warning(f"TF-IDF encode error: {str(e)[:120]}")
-            return np.zeros((len(texts), 384))
+            return np.zeros((len(texts), self.TFIDF_DIM))
 
 
 class PersistentVectorStore:
@@ -205,6 +221,7 @@ def seed_default_documents(db=None):
     try:
         existing = session.query(RagDocument).count()
         if existing == 0:
+            campus_rag_store.embedder.update_idf([d["content"] for d in DEFAULT_DOCUMENTS])
             for i, doc in enumerate(DEFAULT_DOCUMENTS):
                 vec = campus_rag_store.embedder.encode_one(doc["content"])
                 chunk = RagDocument(
@@ -219,19 +236,17 @@ def seed_default_documents(db=None):
                 session.add(chunk)
             session.commit()
 
-        # Hydrate in-memory index from persistent DB
+        # Hydrate in-memory index from persistent DB (re-embed for a stable feature space)
         campus_rag_store.clear()
         rows = session.query(RagDocument).order_by(RagDocument.id.asc()).all()
-        docs = []
-        for row in rows:
-            emb = json.loads(row.embedding_json or "[]")
-            docs.append({
-                "id": f"rag-{row.id}",
-                "text": row.content,
-                "metadata": {"title": row.title, "category": row.category, "chunk": row.chunk_index},
-                "embedding": emb,
-            })
-        campus_rag_store.add_documents_with_embeddings(docs)
+        docs = [{
+            "id": f"rag-{row.id}",
+            "text": row.content,
+            "metadata": {"title": row.title, "category": row.category, "chunk": row.chunk_index},
+        } for row in rows]
+        if docs:
+            campus_rag_store.embedder.update_idf([d["text"] for d in docs])
+        campus_rag_store.add_documents(docs)
         logger.info(f"Campus RAG store hydrated with {len(docs)} chunks from persistent DB.")
     finally:
         if db is None:

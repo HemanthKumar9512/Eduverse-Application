@@ -21,6 +21,7 @@ class CampusAgent:
 
         chunk_size = 450
         chunks = [content[i:i + chunk_size] for i in range(0, len(content), chunk_size)] or [content]
+        campus_rag_store.embedder.update_idf(chunks)
         embeddings = campus_rag_store.embedder.encode(chunks)
 
         docs_added = []
