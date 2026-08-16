@@ -3,6 +3,7 @@
 # Secrets — never commit the real key file
 .env
 .env.*
+!.env.example
 
 # Databases (recreated at runtime)
 *.db
