@@ -1,0 +1,19 @@
+# EduVerse AI - Frontend (Next.js)
+
+# Dependencies
+node_modules/
+
+# Next.js build artifacts
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# Runtime logs
+dev.log
+*.log
+
+# Env overrides
+.env.local
+.env.*.local

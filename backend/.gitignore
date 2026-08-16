@@ -1,0 +1,27 @@
+# EduVerse AI - Backend
+
+# Secrets — never commit the real key file
+.env
+.env.*
+
+# Databases (recreated at runtime)
+*.db
+*.db.bak
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Runtime logs
+server.log
+server.err.log
+*.log
+
+# Uploads (runtime-generated files)
+uploads/
