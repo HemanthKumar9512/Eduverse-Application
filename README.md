@@ -93,6 +93,54 @@ npm run dev
 
 ---
 
+## 🌍 Free Global Deployment
+
+The app is designed to be hosted **for free** on Vercel (frontend) + Render (backend).
+
+### Deploy the Backend on Render (free)
+
+1. Push this repo to GitHub (already done).
+2. Go to [render.com](https://render.com) → **New → Web Service** → connect your GitHub repo.
+3. Set:
+   - **Root Directory**: `backend`
+   - **Runtime**: Python 3
+   - **Build Command**: `pip install -r requirements-render.txt`
+   - **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+   - **Instance Type**: Free
+4. Add these **Environment Variables** (Settings → Environment):
+   | Variable | Value |
+   |---|---|
+   | `GEMINI_API_KEY` | your Gemini key (required) |
+   | `HF_TOKEN` | optional |
+   | `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | optional for live jobs |
+   | `JWT_SECRET` | random 64-hex string |
+   | `DATABASE_URL` | optional — see below |
+5. Deploy. Your API URL will be `https://<service-name>.onrender.com/api`.
+
+> **Important — persistence on the free tier:** Render's free plan uses an **ephemeral disk**, so the SQLite database (`eduverse.db`) resets on every redeploy. For persistent user data, create a **free Postgres** database (e.g. [Neon](https://neon.tech) or [Supabase](https://supabase.com)) and set `DATABASE_URL=postgresql://user:password@host:5432/dbname`. The backend automatically detects Postgres URLs. `requirements-render.txt` already includes `psycopg2-binary`.
+
+> **Note on embeddings:** `requirements-render.txt` intentionally excludes `sentence-transformers`/PyTorch (~2.5 GB) to stay within the free-tier 512 MB RAM. The vector store automatically falls back to TF-IDF cosine embeddings, so RAG still works. To use dense embeddings, host on a larger plan and install `requirements.txt`.
+
+### Deploy the Frontend on Vercel (free)
+
+1. Go to [vercel.com](https://vercel.com) → **New Project** → import the same GitHub repo.
+2. Set **Root Directory**: `frontend`.
+3. Add the environment variable:
+   | Variable | Value |
+   |---|---|
+   | `NEXT_PUBLIC_API_URL` | `https://<service-name>.onrender.com/api` |
+4. Deploy — Vercel will run `next build` and serve the app on a global CDN.
+
+> The frontend already reads `NEXT_PUBLIC_API_URL` (`frontend/src/lib/api.ts`); no code changes needed. CORS is fully open on the backend, and the streaming tutor uses SSE which works through both hosts.
+
+### Free-tier caveats to know
+
+- Render free services **sleep after ~15 min of inactivity** and take ~30–60 s to cold-start on the first request.
+- Neon/Supabase free Postgres stays online and persists your data across backend redeploys.
+- The embedding fallback (TF-IDF) means slightly lower semantic accuracy on free hosting vs. the dense model used locally.
+
+---
+
 ## 🔬 Core Real-World System Capabilities
 
 1. **User Sign Up & Login**: Real JWT authentication with password hashing and individual user profiles stored in SQLite database (`eduverse.db`).

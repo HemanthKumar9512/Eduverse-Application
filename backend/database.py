@@ -4,7 +4,8 @@ from sqlalchemy import create_engine, Column, Integer, String, Float, Text, Bool
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from config import config
 
-engine = create_engine(config.DATABASE_URL, connect_args={"check_same_thread": False})
+connect_args = {"check_same_thread": False} if config.DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(config.DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
