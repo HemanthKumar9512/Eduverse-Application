@@ -64,6 +64,8 @@ def health_check():
         "version": config.VERSION,
         "gemini_active": bool(config.GEMINI_API_KEY),
         "gemini_model": config.GEMINI_MODEL,
+        "nim_active": bool(config.NVIDIA_NIM_API_KEY),
+        "nim_model": config.NVIDIA_NIM_MODEL,
         "openai_active": bool(config.OPENAI_API_KEY),
         "adzuna_active": bool(config.ADZUNA_APP_ID and config.ADZUNA_APP_KEY),
         "environment": config.ENVIRONMENT,

@@ -29,12 +29,14 @@ class LLMService:
 
     Chain:
       1. Google Gemini (primary)  -> modern models (gemini-3.x / gemini-2.5)
-      2. OpenAI (secondary)
-      3. HuggingFace Inference API (tertiary)
-      4. Local Grounded NLP Analyzer (last resort - real extraction, no canned text)
+      2. NVIDIA NIM (secondary)   -> nemotron-super-49b via OpenAI-compatible API
+      3. OpenAI (tertiary)
+      4. HuggingFace Inference API (quaternary)
+      5. Local Grounded NLP Analyzer (last resort - real extraction, no canned text)
     """
 
     _gemini_model = None
+    _gemini_probe_failed = False
 
     # ------------------------------------------------------------------ #
     # Providers
@@ -46,6 +48,8 @@ class LLMService:
             return None
         if LLMService._gemini_model is not None:
             return LLMService._gemini_model
+        if LLMService._gemini_probe_failed:
+            return None
         try:
             genai.configure(api_key=api_key)
             candidate_models = [
@@ -67,6 +71,7 @@ class LLMService:
                     logger.warning(f"Gemini model '{name}' unavailable: {str(e)[:120]}")
         except Exception as e:
             logger.warning(f"Failed to init Gemini: {str(e)[:200]}")
+        LLMService._gemini_probe_failed = True
         return None
 
     @staticmethod
@@ -91,6 +96,68 @@ class LLMService:
         except Exception as e:
             logger.warning(f"OpenAI error: {str(e)[:160]}")
         return ""
+
+    @staticmethod
+    def _nim_api_key() -> str:
+        return config.NVIDIA_NIM_API_KEY or os.getenv("NVIDIA_NIM_API_KEY", "")
+
+    @staticmethod
+    def _nim_model() -> str:
+        return config.NVIDIA_NIM_MODEL or os.getenv("NVIDIA_NIM_MODEL", "nvidia/llama-3.3-nemotron-super-49b-v1")
+
+    @staticmethod
+    def _nim_base_url() -> str:
+        return config.NVIDIA_NIM_BASE_URL or os.getenv("NVIDIA_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1")
+
+    @staticmethod
+    def _call_nim(prompt: str, system_instruction: str = "", temperature: float = 0.7, max_tokens: int = 1024) -> str:
+        api_key = LLMService._nim_api_key()
+        if not (HAS_OPENAI and api_key):
+            return ""
+        try:
+            client = OpenAI(api_key=api_key, base_url=LLMService._nim_base_url())
+            messages = []
+            if system_instruction:
+                messages.append({"role": "system", "content": system_instruction})
+            messages.append({"role": "user", "content": prompt})
+            resp = client.chat.completions.create(
+                model=LLMService._nim_model(),
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=180,
+            )
+            if resp.choices:
+                return resp.choices[0].message.content or ""
+        except Exception as e:
+            logger.warning(f"NVIDIA NIM error: {str(e)[:160]}")
+        return ""
+
+    @staticmethod
+    def _stream_nim(prompt: str, system_instruction: str = "", temperature: float = 0.7, max_tokens: int = 1024) -> Generator[str, None, None]:
+        api_key = LLMService._nim_api_key()
+        if not (HAS_OPENAI and api_key):
+            return
+        try:
+            client = OpenAI(api_key=api_key, base_url=LLMService._nim_base_url())
+            messages = []
+            if system_instruction:
+                messages.append({"role": "system", "content": system_instruction})
+            messages.append({"role": "user", "content": prompt})
+            stream = client.chat.completions.create(
+                model=LLMService._nim_model(),
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+                timeout=180,
+            )
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+            return
+        except Exception as e:
+            logger.warning(f"NVIDIA NIM stream error: {str(e)[:160]}")
 
     @staticmethod
     def _call_huggingface(prompt: str) -> str:
@@ -142,17 +209,22 @@ class LLMService:
             except Exception as e:
                 logger.error(f"Gemini generation error: {str(e)[:200]}")
 
-        # 2. OpenAI
+        # 2. NVIDIA NIM (OpenAI-compatible)
+        nim_text = LLMService._call_nim(prompt, system_instruction, temperature, max_tokens)
+        if nim_text:
+            return nim_text.strip()
+
+        # 3. OpenAI
         openai_text = LLMService._call_openai(prompt, system_instruction, temperature, max_tokens)
         if openai_text:
             return openai_text.strip()
 
-        # 3. HuggingFace
+        # 4. HuggingFace
         hf_text = LLMService._call_huggingface(full_prompt)
         if hf_text:
             return hf_text.strip()
 
-        # 4. Local grounded analyzer
+        # 5. Local grounded analyzer
         return LLMService._grounded_analysis(prompt, system_instruction)
 
     # ------------------------------------------------------------------ #
@@ -185,7 +257,16 @@ class LLMService:
             except Exception as e:
                 logger.error(f"Gemini stream error: {str(e)[:200]}")
 
-        # 2. OpenAI streaming
+        # 2. NVIDIA NIM streaming
+        nim_stream = LLMService._stream_nim(prompt, system_instruction, temperature, max_tokens)
+        nim_any = False
+        for token in nim_stream:
+            nim_any = True
+            yield token
+        if nim_any:
+            return
+
+        # 3. OpenAI streaming
         api_key = config.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY", "")
         if HAS_OPENAI and api_key:
             try:
@@ -209,7 +290,7 @@ class LLMService:
             except Exception as e:
                 logger.warning(f"OpenAI stream error: {str(e)[:160]}")
 
-        # 3. Fallback: full text as one streamed chunk
+        # 4. Fallback: full text as one streamed chunk
         full_text = LLMService.generate_text(prompt, system_instruction, temperature, max_tokens)
         if full_text:
             for word in full_text.split(" "):
@@ -309,5 +390,5 @@ class LLMService:
         if quote:
             lines.append(f"Grounded evidence from input: \"{quote[:160]}\"")
         lines.append("")
-        lines.append("Suggested next step: connect a provider API key (GEMINI_API_KEY / OPENAI_API_KEY) for full generative answers.")
+        lines.append("Suggested next step: connect a provider API key (NVIDIA_NIM_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY) for full generative answers.")
         return "\n".join(lines)
